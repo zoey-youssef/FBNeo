@@ -727,7 +727,26 @@ UINT32 __fastcall M68KReadWord(UINT32 a) { return (UINT32)ReadWord(a); }
 UINT32 __fastcall M68KReadLong(UINT32 a) { return               ReadLong(a); }
 
 UINT32 __fastcall M68KFetchByte(UINT32 a) { return (UINT32)FetchByte(a); }
-UINT32 __fastcall M68KFetchWord(UINT32 a) { return (UINT32)FetchWord(a); }
+
+// Two of these per instruction, nearly all from mapped memory at even addresses: kept apart from
+// the rest, that case needs no stack frame
+#if defined (__GNUC__)
+ __attribute__((noinline, cold))
+#endif
+static UINT32 FetchWordSlow(UINT32 a) { return (UINT32)FetchWord(a); }
+
+UINT32 __fastcall M68KFetchWord(UINT32 a)
+{
+	const UINT32 nAddress = a & nSekAddressMaskActive;
+	const UINT8* pr = FIND_F(nAddress);
+
+	if ((uintptr_t)pr >= SEK_MAXHANDLER && (nAddress & 1) == 0) {
+		return BURN_ENDIAN_SWAP_INT16(*((UINT16*)(pr + (nAddress & SEK_PAGEM))));
+	}
+
+	return FetchWordSlow(a);
+}
+
 UINT32 __fastcall M68KFetchLong(UINT32 a) { return               FetchLong(a); }
 
 #ifdef FBNEO_DEBUG

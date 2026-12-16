@@ -128,7 +128,7 @@ static Z80ReadOpArgHandler Z80CPUReadOpArg;
 #define BUSY_LOOP_HACKS     0
 
 // SpecZ80
-static void eat_cycles(int type, int cycles);
+static void eat_cycles_ula(int type, int cycles);
 static void capture_opcode_history_start(UINT16 reg_bc, UINT16 reg_ir);
 static void capture_opcode_history_finish();
 static void parse_script(const char *script_desc, CM_SCRIPT_BREAKDOWN *breakdown);
@@ -138,7 +138,7 @@ static int  get_ula_delay();
 static void make_ula_delay_lut();
 static int  get_memory_access_delay(UINT16 pc_address);
 static int  get_memory_is_contended(UINT16 pc_address);
-static UINT8 store_rwinfo(UINT16 addr, UINT8 val, UINT16 flags, const char *dbg);
+static UINT8 store_rwinfo_ula(UINT16 addr, UINT8 val, UINT16 flags, const char *dbg);
 
 static int		m_ula_variant;			// ULA_VARIANT_SINCLAIR  | ULA_VARIANT_AMSTRAD
 static const char*	m_ula_delay_sequence;		// "654321200"           | "10765432"
@@ -224,6 +224,28 @@ static int Z80lastop; // for snow effect
 #define HALT Z80.halt
 
 static Z80_Regs Z80;
+
+// Every memory access is recorded for the ZX Spectrum's contention timing, and for nothing else:
+// other machines pay one test.
+static inline UINT8 store_rwinfo(UINT16 addr, UINT8 val, UINT16 flags, const char *dbg)
+{
+	return (m_ula_variant != ULA_VARIANT_NONE) ? store_rwinfo_ula(addr, val, flags, dbg) : 0;
+}
+
+// Likewise the T-state counter and its frame: without a ULA nothing reads them, and the raster
+// callback is a dummy.
+static inline void eat_cycles(int type, int cycles)
+{
+	if (m_ula_variant != ULA_VARIANT_NONE) {
+		eat_cycles_ula(type, cycles);
+		return;
+	}
+
+	Z80.ICount -= cycles;
+
+	if (m_insn_cb) m_insn_cb(cycles);
+}
+
 #define EA Z80.EA
 
 void (*z80edfe_callback)(Z80_Regs *Regs) = NULL;
@@ -5034,7 +5056,7 @@ static int get_memory_is_contended(UINT16 pc_address)
 	return 0;
 }
 
-static void eat_cycles(int type, int cycles)
+static void eat_cycles_ula(int type, int cycles)
 {
 	// When this function is called and type CYCLES_CONTENDED or CYCLES_UNCONTENDED is set,
 	// it means the run_script function is processing the opcode history and that cycles are
@@ -5080,7 +5102,7 @@ static void eat_cycles(int type, int cycles)
 }
 
 
-static UINT8 store_rwinfo(UINT16 addr, UINT8 val, UINT16 flags, const char *dbg)
+static UINT8 store_rwinfo_ula(UINT16 addr, UINT8 val, UINT16 flags, const char *dbg)
 {
 	RWINFO *rw;
 	UINT8 retval = 0xff;

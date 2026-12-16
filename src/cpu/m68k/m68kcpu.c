@@ -868,7 +868,10 @@ int m68k_execute(int num_cycles)
 			/* Trace m68k_exception, if necessary */
 			m68ki_exception_if_trace(); /* auto-disable (see m68kcpu.h) */
 
-			insn_cb(insn_cycles - GET_CYCLES()); // dink
+			/* Only one driver sets it: testing is cheaper than calling the dummy */
+			if (insn_cb != dummy_insn_cb) {
+				insn_cb(insn_cycles - GET_CYCLES()); // dink
+			}
 		} while(GET_CYCLES() > 0 && !m68ki_cpu.end_run);
 
 		/* set previous PC to current PC for the next entry into the loop */
