@@ -887,6 +887,62 @@ void m68k_megadrive_sr_checkint_mode(int onoff)
 	megadrive_sr_checkint_mode = onoff;
 }
 
+/* m68k_execute(), also looking for the heads of wait loops: see m68k.h. A separate function so
+ * that CPUs without known wait loops don't pay for the test. */
+int m68k_execute_wait_loops(int num_cycles, const unsigned char* heads, void (*head_cb)(unsigned int pc))
+{
+	/* These want to see every instruction */
+	if (insn_cb != dummy_insn_cb) {
+		return m68k_execute(num_cycles);
+	}
+	#if defined (BUILD_WIN32)
+		if (pc_changed_cb) {
+			return m68k_execute(num_cycles);
+		}
+	#endif
+
+	m68ki_cpu.end_run = 0;
+	if (m68ki_cpu.sleepuntilint) {
+		return num_cycles;
+	}
+
+	SET_CYCLES(num_cycles);
+	m68ki_cpu.initial_cycles = num_cycles;
+
+	m68ki_check_interrupts();
+
+	if(!CPU_STOPPED)
+	{
+		m68ki_set_address_error_trap();
+
+		do
+		{
+			/* Before REG_PPC moves on: the callback checks how the loop was reached */
+			if (heads[(REG_PC >> 1) & 0xff]) {
+				head_cb(REG_PC);
+			}
+
+			m68ki_trace_t1();
+			m68ki_use_data_space();
+			m68ki_instr_hook(REG_PC);
+
+			REG_PPC = REG_PC;
+
+			REG_IR = m68ki_read_imm_16();
+			m68ki_instruction_jump_table[REG_IR]();
+			USE_CYCLES(CYC_INSTRUCTION[REG_IR]);
+
+			m68ki_exception_if_trace();
+		} while(GET_CYCLES() > 0 && !m68ki_cpu.end_run);
+
+		REG_PPC = REG_PC;
+	}
+	else
+		SET_CYCLES(0);
+
+	return m68ki_cpu.initial_cycles - GET_CYCLES();
+}
+
 int m68k_executeMD(int num_cycles)
 {
 	if (m68ki_cpu.sleepuntilint) {

@@ -816,6 +816,11 @@ void SekWriteWordROM(UINT32 a, UINT16 d) { WriteWordROM(a, d); }
 void SekWriteLongROM(UINT32 a, UINT32 d) { WriteLongROM(a, d); }
 
 // ----------------------------------------------------------------------------
+// Wait loops
+
+#include "m68000_waitloops.h"
+
+// ----------------------------------------------------------------------------
 // Callbacks for A68K
 
 #ifdef EMU_A68K
@@ -1290,6 +1295,8 @@ void SekExit()
 		nSekCPUOffsetAddress[i] = 0;
 	}
 
+	WaitLoopExit();
+
 	pSekExt = NULL;
 
 	nSekActive = -1;
@@ -1317,6 +1324,7 @@ void SekReset()
 
 #ifdef EMU_M68K
 		m68k_pulse_reset();
+		WaitLoopFind();
 		for (INT32 i = 0; i < 8; i++) {
 			nSekVIRQPending[nSekActive][i] = 0;
 		}
@@ -1798,7 +1806,7 @@ INT32 SekRun(const INT32 nCycles)
 		}
 		else
 		{
-			nSekCyclesSegment = m68k_execute(nCycles);
+			nSekCyclesSegment = (pWaitLoopSet[nSekActive] && nWaitLoopMode != SEK_WAIT_LOOPS_RUN) ? WaitLoopExecute(nCycles) : m68k_execute(nCycles);
 		}
 
 		nSekCyclesTotal += nSekCyclesSegment;

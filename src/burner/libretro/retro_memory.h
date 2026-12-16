@@ -18,4 +18,17 @@ struct gth_area_interface
 
 void GthAreaInit();
 
+// game-transformer-harness's private controls: see GthControlInit in retro_memory.cpp. As above,
+// the frontend copies the struct.
+#define GTH_ENVIRONMENT_SET_CONTROL_INTERFACE (RETRO_ENVIRONMENT_PRIVATE | 0x4755)
+#define GTH_CONTROL_INTERFACE_VERSION 1
+struct gth_control_interface
+{
+	unsigned version;
+	bool (*get_control)(const char *name, int64_t *value);
+	bool (*set_control)(const char *name, int64_t value);
+};
+
+void GthControlInit();
+
 #endif

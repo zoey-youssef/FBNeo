@@ -1,5 +1,6 @@
 #include "retro_common.h"
 #include "retro_memory.h"
+#include "m68000_intf.h"
 
 // Cheevos support
 static void* pMainRamData = NULL;
@@ -272,6 +273,65 @@ void GthAreaInit()
 	iface.version = GTH_AREA_INTERFACE_VERSION;
 	iface.get_area = GthGetArea;
 	environ_cb(GTH_ENVIRONMENT_SET_AREA_INTERFACE, &iface);
+}
+
+// game-transformer-harness: a second private command hands the frontend named settings and
+// counters, for what a core option doesn't fit: a tool turns them on for one run, they change no
+// game and no savestate, and recordings don't list them. They are back at their defaults each
+// time a game is loaded. Both functions answer false for a name they don't know, and
+// set_control for a value out of range or a counter.
+//
+//   wait loops            0 runs the 68000's known wait loops, 1 (default) skips them, 2 runs
+//                         them and compares with what the skip would have done
+//   wait loops known      loops known for the loaded program (counter)
+//   wait loop skips       skips made, or compared when checking, since the load (counter)
+//   wait loop passes      loop passes those skips stood for (counter)
+//   wait loop mismatches  differences checking has found; the log says what (counter)
+static bool GthGetControl(const char *name, int64_t *value)
+{
+	if (nBurnDrvActive == ~0U || name == NULL || value == NULL)
+		return false;
+
+#ifndef USE_CYCLONE	// another 68000, without the skip
+	struct SekWaitLoopStats stats;
+	SekWaitLoopsGetStats(&stats);
+
+	if (strcmp(name, "wait loops") == 0) { *value = SekWaitLoopsGetMode(); return true; }
+	if (strcmp(name, "wait loops known") == 0) { *value = stats.nKnown; return true; }
+	if (strcmp(name, "wait loop skips") == 0) { *value = stats.nSkips; return true; }
+	if (strcmp(name, "wait loop passes") == 0) { *value = stats.nPasses; return true; }
+	if (strcmp(name, "wait loop mismatches") == 0) { *value = stats.nMismatches; return true; }
+#endif
+	return false;
+}
+
+static bool GthSetControl(const char *name, int64_t value)
+{
+	if (nBurnDrvActive == ~0U || name == NULL)
+		return false;
+
+#ifndef USE_CYCLONE
+	if (strcmp(name, "wait loops") == 0) {
+		if (value < SEK_WAIT_LOOPS_RUN || value > SEK_WAIT_LOOPS_CHECK)
+			return false;
+		SekWaitLoopsSetMode((INT32)value);
+		return true;
+	}
+#endif
+	return false;
+}
+
+void GthControlInit()
+{
+#ifndef USE_CYCLONE
+	SekWaitLoopsSetMode(SEK_WAIT_LOOPS_SKIP);
+#endif
+
+	struct gth_control_interface iface;
+	iface.version = GTH_CONTROL_INTERFACE_VERSION;
+	iface.get_control = GthGetControl;
+	iface.set_control = GthSetControl;
+	environ_cb(GTH_ENVIRONMENT_SET_CONTROL_INTERFACE, &iface);
 }
 
 // Savestates support

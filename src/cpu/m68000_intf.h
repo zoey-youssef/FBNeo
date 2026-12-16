@@ -162,6 +162,23 @@ void SekReset(INT32 nCPU);
 void SekRunEnd();
 void SekRunAdjust(const INT32 nCycles);
 INT32 SekRun(const INT32 nCycles);
+
+// Wait loops (m68000_waitloops.h): known loops that only wait for the next SekRun() are
+// fast-forwarded, with the same result as running them
+#define SEK_WAIT_LOOPS_RUN   (0)		// Run them like any code
+#define SEK_WAIT_LOOPS_SKIP  (1)		// Skip them (after SekExit(), and so for each game loaded)
+#define SEK_WAIT_LOOPS_CHECK (2)		// Run them, and compare with what skipping would have done
+
+struct SekWaitLoopStats {
+	INT64 nKnown;						// Loops known for the game loaded
+	INT64 nSkips;						// Skips made (or compared, when checking) since it was loaded
+	INT64 nPasses;						// Passes they stood for
+	INT64 nMismatches;					// Differences checking has found
+};
+
+void SekWaitLoopsSetMode(INT32 nMode);
+INT32 SekWaitLoopsGetMode();
+void SekWaitLoopsGetStats(struct SekWaitLoopStats* pStats);
 INT32 SekRun(INT32 nCPU, INT32 nCycles);
 void SekSetRESETLine(INT32 nStatus);
 void SekSetRESETLine(INT32 nCPU, INT32 nStatus);

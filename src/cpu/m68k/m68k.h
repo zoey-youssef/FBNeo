@@ -320,6 +320,12 @@ void m68k_burn_until_irq(int enabled);  /* Sleep until INT (speedhacks) */
 
 void m68k_set_insn_cb(int (*cbf)(int));
 
+/* m68k_execute() for a CPU with known wait loops (m68000_waitloops.h): calls head_cb(pc), with
+ * the registers and m68k_cycles_remaining() as they are before the instruction at pc, whenever
+ * heads[(pc >> 1) & 0xff] is set. The callback may take cycles off with
+ * m68k_cycles_remaining_set(), as long as some remain. */
+int m68k_execute_wait_loops(int num_cycles, const unsigned char* heads, void (*head_cb)(unsigned int pc));
+
 /* Set the IPL0-IPL2 pins on the CPU (IRQ).
  * A transition from < 7 to 7 will cause a non-maskable interrupt (NMI).
  * Setting IRQ to 0 will clear an interrupt request.
