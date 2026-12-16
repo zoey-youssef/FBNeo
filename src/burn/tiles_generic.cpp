@@ -169,10 +169,21 @@ void BurnTransferClear(UINT16 nFillPattern)
 	if (!Debug_BurnTransferInitted) bprintf(PRINT_ERROR, _T("BurnTransferClear called without init\n"));
 #endif
 
-	for (INT32 i = 0; i < nTransWidth * nTransHeight; i++) {
-		pTransDraw[i] = nFillPattern;
-		pPrioDraw[i] = 0;
+	// The first 4 KB by hand, the rest as copies of it: memcpy and memset are fast with every
+	// compiler, while a loop over the whole screen depends on it being vectorised
+	const INT32 nPixels = nTransWidth * nTransHeight;
+	const INT32 nBlock = (nPixels < 2048) ? nPixels : 2048;
+	UINT16* const pDraw = pTransDraw;
+
+	for (INT32 i = 0; i < nBlock; i++) {
+		pDraw[i] = nFillPattern;
 	}
+	for (INT32 i = nBlock; i < nPixels; i += nBlock) {
+		const INT32 nLeft = nPixels - i;
+		memcpy(pDraw + i, pDraw, ((nLeft < nBlock) ? nLeft : nBlock) * sizeof(UINT16));
+	}
+
+	memset(pPrioDraw, 0, nPixels);
 }
 
 INT32 BurnTransferCopy(UINT32* pPalette)
