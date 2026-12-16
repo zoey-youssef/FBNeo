@@ -57,6 +57,10 @@ struct BurnArea { void *Data; UINT32 nLen; INT32 nAddress; char *szName; };
 /* Application-defined callback for processing the area */
 extern INT32 (__cdecl *BurnAcb) (struct BurnArea* pba);
 
+// Set by a driver whose renderers can record who drew each pixel (psikyo.h): 1 starts keeping the
+// plane, 0 stops, -1 only asks; returns whether it is kept. NULL for other drivers.
+extern INT32 (*BurnOwnerPlane)(INT32 nKeep);
+
 /* Scan a small variable or structure */
 C_INLINE static void ScanVar(void* pv, INT32 nSize, char* szName)
 {

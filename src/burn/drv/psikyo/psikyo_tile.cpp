@@ -25,8 +25,17 @@ typedef void (*RenderTileFunction)();
 
 static INT32 nTilemapWith, nTileXPos, nTileYPos;
 
-// Include the tile rendering functions
+// Include the tile rendering functions, without and with the owner plane (psikyo.h)
+namespace PlainTiles {
+#define OWNERPLANE 0
 #include "psikyo_tile_func.h"
+#undef OWNERPLANE
+}
+namespace OwnedTiles {
+#define OWNERPLANE 1
+#include "psikyo_tile_func.h"
+#undef OWNERPLANE
+}
 
 static void PsikyoRenderLayer(INT32 nLayer)
 {
@@ -45,6 +54,7 @@ static void PsikyoRenderLayer(INT32 nLayer)
 
 	UINT32 LayerPalette = (nLayer ? 0x0C00 : 0x0800);
 
+	RenderTileFunction* const RenderTile = bPsikyoOwnerPlane ? OwnedTiles::RenderTile : PlainTiles::RenderTile;
 	nPsikyoOwner = PSIKYO_OWNER_LAYER + nLayer;
 
 	nTileBank = PsikyoTileBank[nLayer];
@@ -207,7 +217,9 @@ INT32 PsikyoTileRender()
 	}
 
 	BurnTransferClear((PsikyoLayerAttrib[0] & 0x08) ? 0x800 : 0x80f);
-	memset(PsikyoOwnerPlane, 0, 320 * 224 * sizeof(UINT16));	// PSIKYO_OWNER_BACKDROP
+	if (bPsikyoOwnerPlane) {
+		memset(PsikyoOwnerPlane, 0, 320 * 224 * sizeof(UINT16));	// PSIKYO_OWNER_BACKDROP
+	}
 
 	for (nPriority = 1; nPriority < 4; nPriority++) {
 

@@ -52,7 +52,14 @@ extern UINT8* PsikyoSpriteLUT;
 // pTransDraw sets it (PLOTPIXEL in psikyo_render.h), so it follows priority and the sprite
 // z-buffer exactly. Not saved: it is rebuilt by each drawn frame. A host reads it as the
 // area "Psikyo owner plane" (PsikyoSpriteScan, retro_memory.cpp).
+//
+// Keeping it costs time, so the renderers do only on request: BurnOwnerPlane(1) (state.h),
+// which a host calls through its control "owner plane" (retro_memory.cpp). The area exists
+// only then, and holds PSIKYO_OWNER_NOT_DRAWN until the first frame drawn after it: a host
+// that doesn't ask, or reads too early, can't take an empty plane for a frame's.
 #define PSIKYO_OWNER_BACKDROP 0x0000
 #define PSIKYO_OWNER_LAYER 0xFF00
+#define PSIKYO_OWNER_NOT_DRAWN 0xFFFF
 extern UINT16* PsikyoOwnerPlane;
+extern bool bPsikyoOwnerPlane;					// Whether it is kept
 extern UINT16 nPsikyoOwner;

@@ -281,6 +281,8 @@ void GthAreaInit()
 // time a game is loaded. Both functions answer false for a name they don't know, and
 // set_control for a value out of range or a counter.
 //
+//   owner plane           1 keeps the Psikyo renderers' owner plane and offers its area, 0
+//                         (default) does neither (psikyo.h); unknown on other boards
 //   wait loops            0 runs the 68000's known wait loops, 1 (default) skips them, 2 runs
 //                         them and compares with what the skip would have done
 //   wait loops known      loops known for the loaded program (counter)
@@ -302,6 +304,7 @@ static bool GthGetControl(const char *name, int64_t *value)
 	if (strcmp(name, "wait loop passes") == 0) { *value = stats.nPasses; return true; }
 	if (strcmp(name, "wait loop mismatches") == 0) { *value = stats.nMismatches; return true; }
 #endif
+	if (strcmp(name, "owner plane") == 0 && BurnOwnerPlane) { *value = BurnOwnerPlane(-1); return true; }
 	return false;
 }
 
@@ -318,6 +321,10 @@ static bool GthSetControl(const char *name, int64_t value)
 		return true;
 	}
 #endif
+	if (strcmp(name, "owner plane") == 0 && BurnOwnerPlane && (value == 0 || value == 1)) {
+		BurnOwnerPlane((INT32)value);
+		return true;
+	}
 	return false;
 }
 

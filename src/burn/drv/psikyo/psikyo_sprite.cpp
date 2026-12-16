@@ -33,6 +33,7 @@ static UINT32 pTilePalette;
 static UINT16* pZBuffer = NULL;
 
 UINT16* PsikyoOwnerPlane = NULL;
+bool bPsikyoOwnerPlane = false;
 UINT16 nPsikyoOwner = PSIKYO_OWNER_BACKDROP;
 static UINT16* pZTile;
 
@@ -49,8 +50,31 @@ static INT32 nZOffset;
 
 typedef void (*RenderSpriteFunction)();
 
-// Include the tile rendering functions
+// Include the tile rendering functions, without and with the owner plane (psikyo.h)
+namespace PlainSprites {
+#define OWNERPLANE 0
 #include "psikyo_sprite_func.h"
+#undef OWNERPLANE
+}
+namespace OwnedSprites {
+#define OWNERPLANE 1
+#include "psikyo_sprite_func.h"
+#undef OWNERPLANE
+}
+
+static INT32 OwnerPlane(INT32 nKeep)
+{
+	if (nKeep == 1 && !bPsikyoOwnerPlane) {
+		for (INT32 i = 0; i < 320 * 224; i++) {
+			PsikyoOwnerPlane[i] = PSIKYO_OWNER_NOT_DRAWN;
+		}
+	}
+	if (nKeep >= 0) {
+		bPsikyoOwnerPlane = (nKeep == 1);
+	}
+
+	return bPsikyoOwnerPlane;
+}
 
 static void GetBuffers(INT32 nBuffer)
 {
@@ -73,6 +97,7 @@ INT32 PsikyoSpriteRender(INT32 nLowPriority, INT32 nHighPriority)
 	INT32 nMaxZPos = -1;
 	INT32 nMinZPos = 0x00010000;
 	INT32 nUseBuffer = 0x00010000;
+	RenderSpriteFunction* const RenderSprite = bPsikyoOwnerPlane ? OwnedSprites::RenderSprite : PlainSprites::RenderSprite;
 	INT32 nCurrentZPos;
 
 	if ((nBurnLayer & 1) == 0) {
@@ -329,9 +354,10 @@ void PsikyoSpriteScan(INT32 nAction, INT32* pnMin)
 		ScanVar(nFirstSprites, sizeof(nFirstSprites), "Psikyo sprite list starts");
 		ScanVar(nLastSprites, sizeof(nLastSprites), "Psikyo sprite list ends");
 
-		// Only in scans that copy nothing (ACB_READ and ACB_WRITE both clear), as a host's
-		// lookup by name is: savestates, which always pass one of them, keep their layout.
-		if ((nAction & (ACB_READ | ACB_WRITE)) == 0) {
+		// Only while it is kept, and in scans that copy nothing (ACB_READ and ACB_WRITE both
+		// clear), as a host's lookup by name is: savestates, which always pass one of them,
+		// keep their layout.
+		if (bPsikyoOwnerPlane && (nAction & (ACB_READ | ACB_WRITE)) == 0) {
 			memset(&ba, 0, sizeof(ba));
 			ba.Data = PsikyoOwnerPlane;
 			ba.nLen = 320 * 224 * sizeof(UINT16);
@@ -447,7 +473,9 @@ void PsikyoSpriteExit()
 	BurnFree(PsikyoSpriteAttrib);
 	BurnFree(pSpriteLists);
 	BurnFree(pZBuffer);
+	BurnOwnerPlane = NULL;
 	BurnFree(PsikyoOwnerPlane);
+	bPsikyoOwnerPlane = false;
 
 	return;
 }
@@ -492,6 +520,8 @@ INT32 PsikyoSpriteInit(INT32 nROMSize)
 		return 1;
 	}
 	memset(PsikyoOwnerPlane, 0, 320 * 224 * sizeof(UINT16));
+	bPsikyoOwnerPlane = false;
+	BurnOwnerPlane = OwnerPlane;
 
 	for (nSpriteAddressMask = 1; nSpriteAddressMask < nROMSize; nSpriteAddressMask <<= 1) {}
 	nSpriteAddressMask--;

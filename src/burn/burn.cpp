@@ -1234,6 +1234,8 @@ UINT32 (__cdecl *BurnHighCol) (INT32 r, INT32 g, INT32 b, INT32 i) = BurnHighCol
 static INT32 __cdecl DefAcb (struct BurnArea* /* pba */) { return 1; }
 INT32 (__cdecl *BurnAcb) (struct BurnArea* pba) = DefAcb;
 
+INT32 (*BurnOwnerPlane)(INT32 nKeep) = NULL;
+
 // Scan driver data
 INT32 BurnAreaScan(INT32 nAction, INT32* pnMin)
 {

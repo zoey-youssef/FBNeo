@@ -105,12 +105,18 @@
  #endif
 #endif
 
-// Each pixel that reaches pTransDraw also records who drew it in PsikyoOwnerPlane, at the
-// same offset (see psikyo.h).
+// With OWNERPLANE 1, each pixel that reaches pTransDraw also records who drew it in
+// PsikyoOwnerPlane, at the same offset (see psikyo.h).
+#if OWNERPLANE == 1
+ #define WRITEOWNER(a) PsikyoOwnerPlane[((UINT16*)pTileRow - pTransDraw) + (a)] = nPsikyoOwner
+#else
+ #define WRITEOWNER(a)
+#endif
+
 #define PLOTPIXEL(a, b) if (TESTCOLOUR(b) && TESTZBUF(a)) {			\
    	WRITEZBUF(a);														\
    	((UINT16*)pTileRow)[a] = (UINT16)(b + pTilePalette);	\
-   	PsikyoOwnerPlane[((UINT16*)pTileRow - pTransDraw) + (a)] = nPsikyoOwner;	\
+   	WRITEOWNER(a);	\
  }
 
 // For decorating the function name
@@ -257,6 +263,7 @@ static void FUNCTIONNAME(BPP,TRANSMODE,DOFLIP,ROT,SCROLL,ZOOMMODE,ZBUF,CLIP)()
 #undef TRANSMODE
 #undef CLIP
 #undef WRITEZBUF
+#undef WRITEOWNER
 #undef PLOTPIXEL
 #undef TESTCOLOUR
 #undef TESTZBUF
