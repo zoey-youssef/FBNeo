@@ -67,8 +67,17 @@ static const struct SekWaitLoop GunbirdWaitLoops[] = {
 		{ 0x20d9, 0x51c9, 0xfffc } },
 };
 
+static const struct SekWaitLoop S1945WaitLoops[] = {
+	// Main loop, until the vblank interrupt sets the word at $fffe71f8 (Gunbird's, at other
+	// addresses):
+	//   addq.l #1, $fffe6bb4 / tst.w $fffe71f8 / beq
+	{ SEK_WAIT_LOOP_WAIT, 0x1995e, 0x1996a, 20, 0xfffe6bb4, { 0, 0 }, 7,
+		{ 0x52b9, 0xfffe, 0x6bb4, 0x4a79, 0xfffe, 0x71f8, 0x67f2 } },
+};
+
 static const struct SekWaitLoopSet WaitLoopSets[] = {
 	{ "gunbird", 0, 0x100000, 0xfa1e4587, GunbirdWaitLoops, sizeof(GunbirdWaitLoops) / sizeof(GunbirdWaitLoops[0]) },
+	{ "s1945", 0, 0x080000, 0x8d027c1b, S1945WaitLoops, sizeof(S1945WaitLoops) / sizeof(S1945WaitLoops[0]) },
 };
 
 static INT32 nWaitLoopMode = SEK_WAIT_LOOPS_SKIP;

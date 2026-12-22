@@ -59,8 +59,17 @@ static const struct ZetWaitLoop GunbirdZetWaitLoops[] = {
 	{ 0x06a9, { 0x06, -1 } },
 };
 
+static const struct ZetWaitLoop S1945ZetWaitLoops[] = {
+	// The sound program's main loop, while the command queue is empty ($8002 = $8003) and $8001
+	// is 0. Gunbird's, for a board with a YMF278B: here the second call returns at once, and a
+	// pass reads no port. The program has no ld a,r:
+	//   $03e7: call $035a / call $12b4 / ld a,($8001) / cp 0 / jp z,$03e7
+	{ 0x03e7, { -1, -1 } },
+};
+
 static const struct ZetWaitLoopSet ZetWaitLoopSets[] = {
 	{ "gunbird", 0, 0x8000, 0x28fc5633, GunbirdZetWaitLoops, sizeof(GunbirdZetWaitLoops) / sizeof(GunbirdZetWaitLoops[0]) },
+	{ "s1945", 0, 0x8000, 0x0ba3e1ed, S1945ZetWaitLoops, sizeof(S1945ZetWaitLoops) / sizeof(S1945ZetWaitLoops[0]) },
 };
 
 static INT32 nZetWaitLoopMode = ZET_WAIT_LOOPS_SKIP;
