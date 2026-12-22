@@ -1,6 +1,7 @@
 #include "retro_common.h"
 #include "retro_memory.h"
 #include "m68000_intf.h"
+#include "z80_intf.h"
 
 // Cheevos support
 static void* pMainRamData = NULL;
@@ -283,22 +284,31 @@ void GthAreaInit()
 //
 //   owner plane           1 keeps the Psikyo renderers' owner plane and offers its area, 0
 //                         (default) does neither (psikyo.h); unknown on other boards
-//   wait loops            0 runs the 68000's known wait loops, 1 (default) skips them, 2 runs
-//                         them and compares with what the skip would have done
-//   wait loops known      loops known for the loaded program (counter)
+//   wait loops            0 runs the 68000's and the Z80's known wait loops, 1 (default) skips
+//                         them, 2 runs them and compares with what the skip would have done
+//   wait loops known      the 68000's loops known for the loaded program (counter)
 //   wait loop skips       skips made, or compared when checking, since the load (counter)
 //   wait loop passes      loop passes those skips stood for (counter)
 //   wait loop mismatches  differences checking has found; the log says what (counter)
+//   z80 wait loops known, z80 wait loop skips, z80 wait loop passes, z80 wait loop mismatches
+//                         the same four for the Z80's loops (counters)
 static bool GthGetControl(const char *name, int64_t *value)
 {
 	if (nBurnDrvActive == ~0U || name == NULL || value == NULL)
 		return false;
 
+	struct ZetWaitLoopStats zstats;
+	ZetWaitLoopsGetStats(&zstats);
+
+	if (strcmp(name, "wait loops") == 0) { *value = ZetWaitLoopsGetMode(); return true; }
+	if (strcmp(name, "z80 wait loops known") == 0) { *value = zstats.nKnown; return true; }
+	if (strcmp(name, "z80 wait loop skips") == 0) { *value = zstats.nSkips; return true; }
+	if (strcmp(name, "z80 wait loop passes") == 0) { *value = zstats.nPasses; return true; }
+	if (strcmp(name, "z80 wait loop mismatches") == 0) { *value = zstats.nMismatches; return true; }
 #ifndef USE_CYCLONE	// another 68000, without the skip
 	struct SekWaitLoopStats stats;
 	SekWaitLoopsGetStats(&stats);
 
-	if (strcmp(name, "wait loops") == 0) { *value = SekWaitLoopsGetMode(); return true; }
 	if (strcmp(name, "wait loops known") == 0) { *value = stats.nKnown; return true; }
 	if (strcmp(name, "wait loop skips") == 0) { *value = stats.nSkips; return true; }
 	if (strcmp(name, "wait loop passes") == 0) { *value = stats.nPasses; return true; }
@@ -313,14 +323,16 @@ static bool GthSetControl(const char *name, int64_t value)
 	if (nBurnDrvActive == ~0U || name == NULL)
 		return false;
 
-#ifndef USE_CYCLONE
+	// One setting for both CPUs: their modes have the same numbers
 	if (strcmp(name, "wait loops") == 0) {
-		if (value < SEK_WAIT_LOOPS_RUN || value > SEK_WAIT_LOOPS_CHECK)
+		if (value < ZET_WAIT_LOOPS_RUN || value > ZET_WAIT_LOOPS_CHECK)
 			return false;
+		ZetWaitLoopsSetMode((INT32)value);
+#ifndef USE_CYCLONE
 		SekWaitLoopsSetMode((INT32)value);
+#endif
 		return true;
 	}
-#endif
 	if (strcmp(name, "owner plane") == 0 && BurnOwnerPlane && (value == 0 || value == 1)) {
 		BurnOwnerPlane((INT32)value);
 		return true;
@@ -330,6 +342,7 @@ static bool GthSetControl(const char *name, int64_t value)
 
 void GthControlInit()
 {
+	ZetWaitLoopsSetMode(ZET_WAIT_LOOPS_SKIP);
 #ifndef USE_CYCLONE
 	SekWaitLoopsSetMode(SEK_WAIT_LOOPS_SKIP);
 #endif

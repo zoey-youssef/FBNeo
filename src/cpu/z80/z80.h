@@ -75,6 +75,8 @@ void Z80SetInsnCB(int (*insncallback)(int)); // note: only supports 1 z80!
 void Z80Reset();
 void Z80Exit();
 int  Z80Execute(int cycles);
+int  Z80ExecuteWaitLoops(int cycles, const unsigned char* heads, void (*head_cb)(unsigned int pc));
+void Z80WaitLoopSkip(int cycles, UINT8 r);
 void Z80Burn(int cycles);
 void Z80SetIrqLine(int irqline, int state);
 void Z80GetContext (void *dst);

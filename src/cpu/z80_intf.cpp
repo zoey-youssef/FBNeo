@@ -33,6 +33,8 @@ static INT32 nOpenedCPU = -1;
 static INT32 nCPUCount = 0;
 INT32 nHasZet = -1;
 
+#include "z80_waitloops.h"
+
 cpu_core_config ZetConfig =
 {
 	"Z80",
@@ -63,11 +65,13 @@ INT32 ZetInFetch = 0; // 1 = fetch op, 2 = arg
 
 UINT8 __fastcall ZetReadIO(UINT32 a)
 {
+	if (!ZetWaitLoopPorts[nOpenedCPU][a & 0xff]) bZetWaitLoopTouched = 1;
 	return ZetCPUContext[nOpenedCPU]->ZetIn(a);
 }
 
 void __fastcall ZetWriteIO(UINT32 a, UINT8 d)
 {
+	bZetWaitLoopTouched = 1;
 	ZetCPUContext[nOpenedCPU]->ZetOut(a, d);
 }
 
@@ -80,6 +84,7 @@ UINT8 __fastcall ZetReadProg(UINT32 a)
 	}
 	
 	// check handler
+	bZetWaitLoopTouched = 1;
 	if (ZetCPUContext[nOpenedCPU]->ZetRead != NULL) {
 		return ZetCPUContext[nOpenedCPU]->ZetRead(a);
 	}
@@ -97,6 +102,7 @@ void __fastcall ZetWriteProg(UINT32 a, UINT8 d)
 	}
 	
 	// check handler
+	bZetWaitLoopTouched = 1;
 	if (ZetCPUContext[nOpenedCPU]->ZetWrite != NULL) {
 		ZetCPUContext[nOpenedCPU]->ZetWrite(a, d);
 		return;
@@ -112,6 +118,7 @@ UINT8 __fastcall ZetReadOp(UINT32 a)
 	}
 	
 	// check read handler
+	bZetWaitLoopTouched = 1;
 	if (ZetCPUContext[nOpenedCPU]->ZetRead != NULL) {
 		ZetInFetch = 1;
 		const UINT8 r = ZetCPUContext[nOpenedCPU]->ZetRead(a);
@@ -131,6 +138,7 @@ UINT8 __fastcall ZetReadOpArg(UINT32 a)
 	}
 	
 	// check read handler
+	bZetWaitLoopTouched = 1;
 	if (ZetCPUContext[nOpenedCPU]->ZetRead != NULL) {
 		ZetInFetch = 2;
 		const UINT8 r = ZetCPUContext[nOpenedCPU]->ZetRead(a);
@@ -402,7 +410,7 @@ INT32 ZetRun(INT32 nCycles)
 	}
 
 	if (!ZetCPUContext[nOpenedCPU]->BusReq && !ZetCPUContext[nOpenedCPU]->ResetLine) {
-		nCycles = Z80Execute(nCycles);
+		nCycles = (pZetWaitLoopSet[nOpenedCPU] && nZetWaitLoopMode != ZET_WAIT_LOOPS_RUN) ? ZetWaitLoopExecute(nCycles) : Z80Execute(nCycles);
 	}
 
 	nCycles += nDelayed;
@@ -508,6 +516,8 @@ void ZetExit()
 			ZetCPUContext[i] = NULL;
 		}
 	}
+
+	ZetWaitLoopExit();
 
 	nCPUCount = 0;
 	nHasZet = -1;
@@ -619,6 +629,7 @@ void ZetReset()
 
 	nZetCyclesDelayed[nOpenedCPU] = 0;
 	Z80Reset();
+	ZetWaitLoopFind();
 }
 
 void ZetReset(INT32 nCPU)

@@ -4139,6 +4139,74 @@ int Z80Execute(int cycles)
 	return cycles;
 }
 
+/* Z80Execute(), also looking for the heads of wait loops: see z80_waitloops.h. A separate
+ * function so that CPUs without known wait loops don't pay for the test. */
+int Z80ExecuteWaitLoops(int cycles, const unsigned char* heads, void (*head_cb)(unsigned int pc))
+{
+	/* The Spectrum's timing wants to see every instruction */
+	if (m_ula_variant != ULA_VARIANT_NONE) {
+		return Z80Execute(cycles);
+	}
+
+	Z80.ICount = cycles;
+	Z80.cycles_left = cycles;
+	Z80.end_run = 0;
+
+	if (Z80.nmi_pending)
+	{
+		PRVPC = (UINT32)-1;			/* there isn't a valid previous program counter */
+		LEAVE_HALT;			/* Check if processor was halted */
+
+		IFF1 = 0;
+		PUSH( pc );
+		PCD = 0x0066;
+		WZ=PCD;
+		change_pc(PCD);
+		eat_cycles(CYCLES_ISR, 11);
+		Z80.nmi_pending = FALSE;
+	}
+
+	do
+	{
+		/* Before anything of the instruction: the callback checks how the loop was reached */
+		if (heads[PCD & 0xff]) {
+			head_cb(PCD);
+		}
+
+		/* check for IRQs before each instruction */
+		if (Z80.irq_state != Z80_CLEAR_LINE && IFF1 && !Z80.after_ei)
+			take_interrupt();
+		Z80.after_ei = FALSE;
+
+		if (Z80.after_retn)
+		{
+			IFF1 = IFF2; // happens during fetch of next opcode
+			Z80.after_retn = FALSE;
+		}
+
+		PRVPC = PCD;
+		R++;
+		EXEC_INLINE(op,ROP());
+	} while( Z80.ICount > 0 && !Z80.end_run );
+
+	cycles = cycles - Z80.ICount;
+
+	Z80.cycles_left = Z80.ICount = 0;
+
+	if (Z80.daisy && z80daisy_has_ctc) {
+		z80ctc_timer_update(cycles);
+	}
+
+	return cycles;
+}
+
+/* What a wait loop's skipped passes leave: their cycles gone, and R where they bring it */
+void Z80WaitLoopSkip(int cycles, UINT8 r)
+{
+	Z80.ICount -= cycles;
+	R = r;
+}
+
 void Z80StopExecute()
 {
 	Z80.end_run = 1;
