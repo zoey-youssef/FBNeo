@@ -519,6 +519,11 @@ void SekWaitLoopsGetStats(struct SekWaitLoopStats* pStats)
 	*pStats = WaitLoopStats;
 	pStats->nKnown = 0;
 	for (INT32 i = 0; i < SEK_MAX; i++) {
-		if (pWaitLoopSet[i]) pStats->nKnown += pWaitLoopSet[i]->nLoops;
+		if (pWaitLoopSet[i] == NULL) continue;
+		for (INT32 j = 0; j < pWaitLoopSet[i]->nLoops; j++) {
+			// As WaitLoopFind() takes them
+			if (pWaitLoopSet[i]->pLoops[j].nKind == SEK_WAIT_LOOP_COPY && !WaitLoopCopyIsValid(&pWaitLoopSet[i]->pLoops[j])) continue;
+			pStats->nKnown++;
+		}
 	}
 }

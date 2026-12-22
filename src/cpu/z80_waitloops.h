@@ -19,10 +19,15 @@
 //    entry lists.
 // A pass may be of any length and take any path, an interrupt handler included: with the same
 // CPU, the same memory and the same answers from outside, the next pass can only do the same,
-// in the same number of cycles. What can't be seen at run time is that a listed port's read has
-// no side effects and can't change within a call. The entry promises that, so entries are per
-// game and per exact program: the driver's name, and the CRC-32 of the program as the CPU reads
-// it. A CPU with a daisy chain isn't skipped: its devices hold interrupt state of their own.
+// in the same number of cycles. Two things can't be seen at run time, and an entry promises
+// them:
+//  - a listed port's read has no side effects and can't change within a call;
+//  - no pass reads R (ld a,r: the bytes ED 5F), the one register that differs between passes.
+//    A loop that branched on it could go another way in a pass that is skipped. Search the
+//    program for those bytes before adding an entry.
+// So entries are per game and per exact program: the driver's name, and the CRC-32 of the
+// program as the CPU reads it. A CPU with a daisy chain isn't skipped: its devices hold
+// interrupt state of their own.
 //
 // ZET_WAIT_LOOPS_CHECK tests the skip: it runs every pass, and compares what the skip would
 // have left (the CPU, the cycle count, all writable memory) with what the passes did leave,
@@ -32,7 +37,7 @@
 #define ZET_WAIT_LOOP_IO     2		// Ports a loop may read
 
 struct ZetWaitLoop {
-	UINT16 nHead;					// An instruction every pass starts with
+	UINT16 nHead;					// An instruction every pass starts with. No pass may read R
 	INT32 nPorts[ZET_WAIT_LOOP_IO];	// Ports it reads (the address's low byte), or -1: the read must
 									// have no side effects and can't change within a Z80Execute()
 };
@@ -48,7 +53,7 @@ struct ZetWaitLoopSet {
 
 static const struct ZetWaitLoop GunbirdZetWaitLoops[] = {
 	// The sound program's main loop, while the command queue is empty ($8002 = $8003) and $8001
-	// is 0. It reads the YM2610's second status (port 6: the ADPCM channels that have reached
+	// is 0. The program has no ld a,r. It reads the YM2610's second status (port 6: the ADPCM channels that have reached
 	// their end, which YM2610Read() only returns) and clears a byte for each bit that is set:
 	//   $06a9: call $0633 / call $1f74 / ld a,($8001) / cp 0 / jp z,$06a9
 	{ 0x06a9, { 0x06, -1 } },
@@ -295,8 +300,12 @@ static UINT32 ZetWaitLoopCRC(UINT32 nCRC, UINT8 nByte)
 static void ZetWaitLoopFind()
 {
 	const char* szDriver = BurnDrvGetTextA(DRV_NAME);
-	UINT8** pMemMap = ZetCPUContext[nOpenedCPU]->pZetMemMap;
+	UINT8** pMemMap;
 
+	// Some drivers reset with no CPU open
+	if (nOpenedCPU < 0) return;
+
+	pMemMap = ZetCPUContext[nOpenedCPU]->pZetMemMap;
 	pZetWaitLoopSet[nOpenedCPU] = NULL;
 
 	for (UINT32 i = 0; i < sizeof(ZetWaitLoopSets) / sizeof(ZetWaitLoopSets[0]); i++) {
