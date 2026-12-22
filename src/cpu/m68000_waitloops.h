@@ -15,13 +15,24 @@
 // CPU reads it. The loop's own code is compared again before each skip, so a program changed
 // later (cheats) isn't skipped in either.
 //
+// A copy loop (SEK_WAIT_LOOP_COPY) doesn't wait, but is as predictable: `move.l (As)+,(Ad)+ /
+// dbf Dn`, moving a block between two plain memories a long at a time. Once one pass has run in
+// this SekRun(), the passes that fit in its cycles and in the count are done as one copy, in
+// the loop's own order (so a block that overlaps itself comes out the same), again leaving the
+// last whole pass to run. The flags are left as they were: that pass sets all four the moves
+// change.
+//
 // SEK_WAIT_LOOPS_CHECK tests an entry's promises: it runs every pass, and compares what the skip
 // would have left with what the passes did leave. Mismatches are logged and counted.
 
 #define SEK_WAIT_LOOP_WORDS 8		// Longest loop, in 16-bit words
 #define SEK_WAIT_LOOP_IO    2		// I/O addresses a loop may read
 
+#define SEK_WAIT_LOOP_WAIT  0		// Every pass leaves the registers as they were
+#define SEK_WAIT_LOOP_COPY  1		// move.l (As)+,(Ad)+ / dbf Dn: the registers come from nCode
+
 struct SekWaitLoop {
+	INT32 nKind;
 	UINT32 nHead;					// Where the backward branch goes: the pass starts here
 	UINT32 nBranch;					// The backward branch, the pass's last instruction
 	INT32 nPassCycles;				// Cycles of one pass
@@ -44,12 +55,16 @@ struct SekWaitLoopSet {
 static const struct SekWaitLoop GunbirdWaitLoops[] = {
 	// Main loop, until the vblank interrupt sets the word at $fffe0230:
 	//   addq.l #1, $fffe0214 / tst.w $fffe0230 / beq
-	{ 0x15e6a, 0x15e76, 20, 0xfffe0214, { 0, 0 }, 7,
+	{ SEK_WAIT_LOOP_WAIT, 0x15e6a, 0x15e76, 20, 0xfffe0214, { 0, 0 }, 7,
 		{ 0x52b9, 0xfffe, 0x0214, 0x4a79, 0xfffe, 0x0230, 0x67f2 } },
 	// Until the board reports vblank (bit 7 of $c00007, which changes between SekRun()s):
 	//   move.l $c00004, d0 / andi.l #$80, d0 / bne
-	{ 0x004ca, 0x004d6, 14, 0, { 0xc00004, 0xc00006 }, 7,
+	{ SEK_WAIT_LOOP_WAIT, 0x004ca, 0x004d6, 14, 0, { 0xc00004, 0xc00006 }, 7,
 		{ 0x2039, 0x00c0, 0x0004, 0x0280, 0x0000, 0x0080, 0x66f2 } },
+	// Then the sprite list goes to the board, 1920 longs from $fffee000 to $400000, each frame:
+	//   move.l (a1)+, (a0)+ / dbf d1
+	{ SEK_WAIT_LOOP_COPY, 0x004d8, 0x004da, 14, 0, { 0, 0 }, 3,
+		{ 0x20d9, 0x51c9, 0xfffc } },
 };
 
 static const struct SekWaitLoopSet WaitLoopSets[] = {
@@ -85,6 +100,8 @@ static struct {
 	UINT32 nStrayIO;				// An address outside the entry's nIO that reached a handler, plus 1
 	UINT8* pRAM;					// The writable pages as they are after the skip
 	INT32 nRAMSize;
+	UINT32* pSaved;					// A copy loop's destination, while the skip is tried on it
+	INT32 nSavedSize;
 	struct SekExt Handlers;			// The CPU's own handlers, while the recording ones are in
 } WaitLoopCheck;
 
@@ -100,6 +117,67 @@ static bool WaitLoopIsRAM(UINT32 a)
 {
 	a &= nSekAddressMaskActive;
 	return (uintptr_t)FIND_R(a) >= SEK_MAXHANDLER && FIND_R(a) == FIND_W(a);
+}
+
+// A copy loop's registers, from its code
+static INT32 WaitLoopCopyFrom(const struct SekWaitLoop* pLoop) { return 8 + (pLoop->nCode[0] & 7); }
+static INT32 WaitLoopCopyTo(const struct SekWaitLoop* pLoop) { return 8 + ((pLoop->nCode[0] >> 9) & 7); }
+static INT32 WaitLoopCopyCount(const struct SekWaitLoop* pLoop) { return pLoop->nCode[1] & 7; }
+
+static bool WaitLoopCopyIsValid(const struct SekWaitLoop* pLoop)
+{
+	return pLoop->nWords == 3 && pLoop->nCounter == 0
+		&& (pLoop->nCode[0] & 0xf1f8) == 0x20d8 && (pLoop->nCode[1] & 0xfff8) == 0x51c8 && pLoop->nCode[2] == 0xfffc
+		&& pLoop->nBranch == pLoop->nHead + 2 && WaitLoopCopyFrom(pLoop) != WaitLoopCopyTo(pLoop);
+}
+
+// The registers nPasses passes of a copy loop leave, the flags as after a last long of nLast
+static void WaitLoopCopyRegs(const struct SekWaitLoop* pLoop, struct SekWaitLoopRegs* pRegs, INT32 nPasses, UINT32 nLast)
+{
+	UINT32* pCount = &pRegs->nReg[WaitLoopCopyCount(pLoop)];
+
+	pRegs->nReg[WaitLoopCopyFrom(pLoop)] += nPasses * 4;
+	pRegs->nReg[WaitLoopCopyTo(pLoop)] += nPasses * 4;
+	*pCount = (*pCount & 0xffff0000) | ((*pCount - nPasses) & 0xffff);
+	pRegs->nReg[16] = (pRegs->nReg[16] & ~0x0f) | ((nLast & 0x80000000) ? 0x08 : 0) | (nLast ? 0 : 0x04);
+}
+
+// How many of nPasses passes a copy loop can be spared from these registers: no more than
+// branch back, all between plain memories the CPU reads and writes in place, at even
+// addresses that don't wrap
+static INT32 WaitLoopCopyPasses(const struct SekWaitLoop* pLoop, const struct SekWaitLoopRegs* pRegs, INT32 nPasses)
+{
+	const UINT32 nFrom = pRegs->nReg[WaitLoopCopyFrom(pLoop)] & nSekAddressMaskActive;
+	const UINT32 nTo = pRegs->nReg[WaitLoopCopyTo(pLoop)] & nSekAddressMaskActive;
+	const INT32 nCount = pRegs->nReg[WaitLoopCopyCount(pLoop)] & 0xffff;
+
+	if (nPasses > nCount) nPasses = nCount;
+	if (nPasses <= 0 || ((nFrom | nTo) & 1)) return 0;
+	if ((nSekAddressMaskActive - nFrom) / 4 < (UINT32)nPasses || (nSekAddressMaskActive - nTo) / 4 < (UINT32)nPasses) return 0;
+
+	for (UINT32 a = nFrom & ~SEK_PAGEM; a < nFrom + nPasses * 4; a += SEK_PAGE_SIZE) {
+		if ((uintptr_t)FIND_R(a) < SEK_MAXHANDLER) return 0;
+	}
+	for (UINT32 a = nTo & ~SEK_PAGEM; a < nTo + nPasses * 4; a += SEK_PAGE_SIZE) {
+		if (!WaitLoopIsRAM(a)) return 0;
+	}
+
+	return nPasses;
+}
+
+// Does the moves of nPasses passes, and returns the last long moved
+static UINT32 WaitLoopCopy(const struct SekWaitLoop* pLoop, const struct SekWaitLoopRegs* pRegs, INT32 nPasses)
+{
+	const UINT32 nFrom = pRegs->nReg[WaitLoopCopyFrom(pLoop)];
+	const UINT32 nTo = pRegs->nReg[WaitLoopCopyTo(pLoop)];
+	UINT32 nLast = 0;
+
+	for (INT32 i = 0; i < nPasses; i++) {
+		nLast = ReadLong(nFrom + i * 4);
+		WriteLong(nTo + i * 4, nLast);
+	}
+
+	return nLast;
 }
 
 static void WaitLoopMismatch(const struct SekWaitLoop* pLoop, const char* szWhat, UINT32 nExpected, UINT32 nFound)
@@ -187,9 +265,31 @@ static void WaitLoopCheckStart(const struct SekWaitLoop* pLoop, INT32 nCycles, I
 		return;
 	}
 
-	// The memory a skip would leave: today's, with the counter advanced
+	// The memory a skip would leave: today's, with the counter advanced or the block copied
 	UINT32 nCounter = 0;
-	if (pLoop->nCounter) {
+	struct SekWaitLoopRegs After = *pRegs;
+	if (pLoop->nKind == SEK_WAIT_LOOP_COPY) {
+		const UINT32 nTo = pRegs->nReg[WaitLoopCopyTo(pLoop)];
+
+		if (nPasses > WaitLoopCheck.nSavedSize) {
+			free(WaitLoopCheck.pSaved);
+			WaitLoopCheck.pSaved = (UINT32*)malloc(nPasses * sizeof(UINT32));
+			WaitLoopCheck.nSavedSize = WaitLoopCheck.pSaved ? nPasses : 0;
+		}
+		if (WaitLoopCheck.pSaved == NULL) {
+			WaitLoopMismatch(pLoop, "memory (no room to check it)", 0, 0);
+			return;
+		}
+		// Only the destination is written, so putting it back undoes the copy, overlap or not
+		for (INT32 i = 0; i < nPasses; i++) {
+			WaitLoopCheck.pSaved[i] = ReadLong(nTo + i * 4);
+		}
+		WaitLoopCopyRegs(pLoop, &After, nPasses, WaitLoopCopy(pLoop, pRegs, nPasses));
+		WaitLoopRAM(WaitLoopCheck.pRAM, NULL);
+		for (INT32 i = 0; i < nPasses; i++) {
+			WriteLong(nTo + i * 4, WaitLoopCheck.pSaved[i]);
+		}
+	} else if (pLoop->nCounter) {
 		const UINT32 nBefore = ReadLong(pLoop->nCounter);
 		nCounter = nBefore + nPasses;
 		WriteLong(pLoop->nCounter, nCounter);
@@ -202,7 +302,7 @@ static void WaitLoopCheckStart(const struct SekWaitLoop* pLoop, INT32 nCycles, I
 	WaitLoopCheck.pLoop = pLoop;
 	WaitLoopCheck.nCycles = nCycles - nPasses * pLoop->nPassCycles;
 	WaitLoopCheck.nPasses = nPasses;
-	WaitLoopCheck.Regs = *pRegs;
+	WaitLoopCheck.Regs = After;
 	WaitLoopCheck.nCounter = nCounter;
 	WaitLoopCheck.nStrayIO = 0;
 	WaitLoopCheck.Handlers = *pSekExt;
@@ -265,11 +365,17 @@ static void WaitLoopHead(unsigned int pc)
 
 	// One whole pass since the last time: reached by the loop's own branch, in exactly a
 	// pass's cycles (leaving the loop and coming back takes more), with every register as it
-	// was.
-	const bool bRepeats = WaitLoopPass.pLoop == pLoop
+	// was, or for a copy loop as one pass's move leaves them.
+	bool bRepeats = WaitLoopPass.pLoop == pLoop
 		&& WaitLoopPass.nCycles - nCycles == pLoop->nPassCycles
-		&& m68k_get_reg(NULL, M68K_REG_PPC) == pLoop->nBranch
-		&& memcmp(&WaitLoopPass.Regs, &Regs, sizeof(Regs)) == 0;
+		&& m68k_get_reg(NULL, M68K_REG_PPC) == pLoop->nBranch;
+	if (bRepeats) {
+		if (pLoop->nKind == SEK_WAIT_LOOP_COPY) {
+			WaitLoopCopyRegs(pLoop, &WaitLoopPass.Regs, 1, 0);
+			WaitLoopPass.Regs.nReg[16] = (WaitLoopPass.Regs.nReg[16] & ~0x0f) | (Regs.nReg[16] & 0x0f);
+		}
+		bRepeats = memcmp(&WaitLoopPass.Regs, &Regs, sizeof(Regs)) == 0;
+	}
 
 	WaitLoopPass.pLoop = pLoop;
 	WaitLoopPass.nCycles = nCycles;
@@ -280,6 +386,11 @@ static void WaitLoopHead(unsigned int pc)
 	// All the whole passes that start with cycles left but the last one
 	INT32 nPasses = (nCycles - 1) / pLoop->nPassCycles - 1;
 	if (nPasses <= 0) return;
+
+	if (pLoop->nKind == SEK_WAIT_LOOP_COPY) {
+		nPasses = WaitLoopCopyPasses(pLoop, &Regs, nPasses);
+		if (nPasses <= 0) return;
+	}
 
 	if (pLoop->nCounter) {
 		if (!WaitLoopIsRAM(pLoop->nCounter) || !WaitLoopIsRAM(pLoop->nCounter + 2)) return;
@@ -301,6 +412,15 @@ static void WaitLoopHead(unsigned int pc)
 
 	if (pLoop->nCounter) {
 		WriteLong(pLoop->nCounter, ReadLong(pLoop->nCounter) + nPasses);
+	}
+	if (pLoop->nKind == SEK_WAIT_LOOP_COPY) {
+		// The flags stay: the pass that follows sets them
+		const UINT32 nSR = Regs.nReg[16];
+		WaitLoopCopyRegs(pLoop, &Regs, nPasses, WaitLoopCopy(pLoop, &Regs, nPasses));
+		Regs.nReg[16] = nSR;
+		m68k_set_reg((m68k_register_t)(M68K_REG_D0 + WaitLoopCopyFrom(pLoop)), Regs.nReg[WaitLoopCopyFrom(pLoop)]);
+		m68k_set_reg((m68k_register_t)(M68K_REG_D0 + WaitLoopCopyTo(pLoop)), Regs.nReg[WaitLoopCopyTo(pLoop)]);
+		m68k_set_reg((m68k_register_t)(M68K_REG_D0 + WaitLoopCopyCount(pLoop)), Regs.nReg[WaitLoopCopyCount(pLoop)]);
 	}
 	m68k_cycles_remaining_set(nCycles - nPasses * pLoop->nPassCycles);
 	WaitLoopStats.nSkips++;
@@ -366,6 +486,7 @@ static void WaitLoopFind()
 
 		memset(WaitLoopHeads[nSekActive], 0, sizeof(WaitLoopHeads[nSekActive]));
 		for (INT32 j = 0; j < pSet->nLoops; j++) {
+			if (pSet->pLoops[j].nKind == SEK_WAIT_LOOP_COPY && !WaitLoopCopyIsValid(&pSet->pLoops[j])) continue;
 			WaitLoopHeads[nSekActive][(pSet->pLoops[j].nHead >> 1) & 0xff] = 1;
 		}
 		pWaitLoopSet[nSekActive] = pSet;
@@ -377,6 +498,7 @@ static void WaitLoopExit()
 {
 	memset(pWaitLoopSet, 0, sizeof(pWaitLoopSet));
 	free(WaitLoopCheck.pRAM);
+	free(WaitLoopCheck.pSaved);
 	memset(&WaitLoopCheck, 0, sizeof(WaitLoopCheck));
 	memset(&WaitLoopStats, 0, sizeof(WaitLoopStats));
 	nWaitLoopMode = SEK_WAIT_LOOPS_SKIP;
